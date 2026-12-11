@@ -180,6 +180,20 @@ select.input { padding-right: 8px; }
 .slot-btn.busy { background: var(--surface-2); }
 .slot-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
 
+/* Restes */
+.dish.leftover { font-weight: 500; color: var(--primary); }
+.lo-icon { flex: none; width: 22px; text-align: center; font-size: 0.95rem; }
+.cook-box { display: flex; flex-direction: column; gap: 8px; }
+.cook-box:empty { display: none; }
+.lo-info { background: var(--primary-soft); color: var(--primary); padding: 10px 12px; border-radius: 10px; font-weight: 600; }
+.lo-target { flex: 1; min-width: 0; padding: 8px 4px; }
+.chip.wrap-chip { white-space: normal; text-align: left; padding: 6px 14px; height: auto; }
+.btn.small-btn { min-height: 40px; padding: 0 12px; font-size: 0.92rem; }
+.target-list { display: flex; flex-direction: column; }
+.target-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 6px; border: 0; border-bottom: 1px solid var(--border); background: none; text-align: left; }
+.target-row strong { text-transform: capitalize; }
+.target-row.on { opacity: 0.6; }
+
 /* ---------- Recettes ---------- */
 .filter-bar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .count { margin: 4px 4px 6px; }

@@ -3,10 +3,11 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, connectAuthEmulator } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  doc, collection, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, query, where, writeBatch, serverTimestamp,
+  doc, collection, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, query, where, writeBatch, serverTimestamp, runTransaction,
 } from 'firebase/firestore';
 import { SEED_RECIPES, DEFAULT_PANTRY } from './data.js';
-import { normKey, randomId, weekDays } from './logic.js';
+import { SEED_RECIPES_V2, SEED_VERSION } from './recipes-more.js';
+import { normKey, randomId, weekDays, parseIso, addDays, isoDate } from './logic.js';
 
 export const EMU = new URLSearchParams(location.search).has('emu');
 const LS_KEY = 'recettes.hid';
@@ -17,6 +18,9 @@ let hid = null;
 let unsubs = [];
 let weekUnsubs = [];
 const meta = new Map(); // listener -> { pending, fromCache }
+let planRange = null; // [premier jour, dernier jour] chargés dans state.plan
+let recipesSynced = false; // liste des recettes reçue du serveur (pas seulement du cache)
+let upgradeTried = false;
 
 export const state = {
   uid: null,
@@ -37,8 +41,10 @@ export const state = {
 
 const changeListeners = new Set();
 let errorHandler = (e) => console.error(e);
+let noticeHandler = () => {};
 export const onChange = (fn) => { changeListeners.add(fn); return () => changeListeners.delete(fn); };
 export const onError = (fn) => { errorHandler = fn; };
+export const onNotice = (fn) => { noticeHandler = fn; };
 
 let scheduled = false;
 function emit() {
@@ -69,6 +75,9 @@ const safeId = (s) => normKey(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '
 const ref = (...path) => doc(db, 'households', hid, ...path);
 const col = (name) => collection(db, 'households', hid, name);
 const toMap = (snap) => new Map(snap.docs.map((d) => [d.id, d.data()]));
+// Recettes de départ : identifiant fixe dérivé du nom, pour ne jamais les créer en double.
+const seedId = (name) => `seed-${safeId(name)}`;
+const seedDoc = (r) => ({ ...r, fav: false, hasPhoto: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
 
 export async function initFirebase() {
   const config = EMU
@@ -104,12 +113,10 @@ export function inviteLink() {
 export async function createHousehold({ name, myName, servings }) {
   const id = randomId(20);
   hid = id;
-  await withTimeout(setDoc(ref(), { name, defaultServings: servings, createdBy: state.uid, createdAt: serverTimestamp() }));
+  await withTimeout(setDoc(ref(), { name, defaultServings: servings, seedVersion: SEED_VERSION, createdBy: state.uid, createdAt: serverTimestamp() }));
   await withTimeout(setDoc(ref('members', state.uid), { name: myName, joinedAt: serverTimestamp() }));
   const batch = writeBatch(db);
-  for (const r of SEED_RECIPES) {
-    batch.set(doc(col('recipes')), { ...r, fav: false, hasPhoto: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-  }
+  for (const r of [...SEED_RECIPES, ...SEED_RECIPES_V2]) batch.set(ref('recipes', seedId(r.name)), seedDoc(r));
   for (const n of DEFAULT_PANTRY) batch.set(ref('pantry', safeId(n)), { name: n });
   await withTimeout(batch.commit(), 30000);
   openHousehold(id);
@@ -148,9 +155,13 @@ export function openHousehold(id) {
     });
     unsubs.push(unsub);
   };
-  listen('household', ref(), (s) => { state.household = s.exists() ? s.data() : null; });
+  listen('household', ref(), (s) => { state.household = s.exists() ? s.data() : null; maybeUpgradeSeeds(); });
   listen('members', col('members'), (s) => { state.members = toMap(s); });
-  listen('recipes', col('recipes'), (s) => { state.recipes = toMap(s); });
+  listen('recipes', col('recipes'), (s) => {
+    state.recipes = toMap(s);
+    if (!s.metadata.fromCache) recipesSynced = true;
+    maybeUpgradeSeeds();
+  });
   listen('extras', col('extras'), (s) => { state.extras = toMap(s); });
   listen('pantry', col('pantry'), (s) => { state.pantry = toMap(s); });
   if (state.week) {
@@ -167,8 +178,35 @@ function closeHousehold() {
   unsubs = [];
   weekUnsubs = [];
   meta.clear();
+  planRange = null;
+  recipesSynced = false;
+  upgradeTried = false;
   state.loaded = new Set();
   Object.assign(state, { household: null, members: new Map(), recipes: new Map(), plan: new Map(), checks: new Map(), extras: new Map(), pantry: new Map() });
+}
+
+// Foyers créés avant l'ajout d'une série de recettes : on ajoute celles qui manquent, une seule fois.
+// La transaction relit le foyer côté serveur : si deux membres ouvrent l'appli en même temps, un seul ajoute.
+async function maybeUpgradeSeeds() {
+  if (upgradeTried || !recipesSynced || !state.household || !hid) return;
+  if ((state.household.seedVersion || 1) >= SEED_VERSION) return;
+  upgradeTried = true;
+  const forHid = hid;
+  const householdRef = ref();
+  const existing = new Set([...state.recipes.values()].map((r) => normKey(r.name)));
+  const toAdd = SEED_RECIPES_V2.filter((r) => !existing.has(normKey(r.name)));
+  try {
+    const added = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(householdRef);
+      if (!snap.exists() || (snap.data().seedVersion || 1) >= SEED_VERSION) return 0;
+      for (const r of toAdd) tx.set(doc(db, 'households', forHid, 'recipes', seedId(r.name)), seedDoc(r));
+      tx.update(householdRef, { seedVersion: SEED_VERSION });
+      return toAdd.length;
+    });
+    if (added && hid === forHid) noticeHandler(added > 1 ? `📖 ${added} nouvelles recettes ajoutées au carnet` : '📖 Une nouvelle recette ajoutée au carnet');
+  } catch (err) {
+    console.warn('Ajout des nouvelles recettes reporté', err); // réessayé à la prochaine ouverture
+  }
 }
 
 export function leaveHousehold() {
@@ -189,6 +227,8 @@ export function setWeek(mondayIso) {
   state.plan = new Map();
   state.checks = new Map();
   const days = weekDays(mondayIso);
+  // On charge aussi la semaine d'avant et celle d'après : des restes peuvent passer d'une semaine à l'autre.
+  planRange = [isoDate(addDays(parseIso(days[0]), -7)), isoDate(addDays(parseIso(days[6]), 7))];
   const sub = (key, q, onData) => {
     weekUnsubs.push(onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
       meta.set(key, { pending: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache });
@@ -196,7 +236,7 @@ export function setWeek(mondayIso) {
       emit();
     }, (err) => { errorHandler(err); emit(); }));
   };
-  sub('plan', query(col('plan'), where('date', '>=', days[0]), where('date', '<=', days[6])), (s) => { state.plan = toMap(s); });
+  sub('plan', query(col('plan'), where('date', '>=', planRange[0]), where('date', '<=', planRange[1])), (s) => { state.plan = toMap(s); });
   sub('checks', query(col('checks'), where('week', '==', mondayIso)), (s) => {
     state.checks = new Map(s.docs.map((d) => [d.data().key, d.data()]));
   });
@@ -213,6 +253,29 @@ export function saveSlot(id, data) {
   write(setDoc(ref('plan', id), { ...data, date: id.slice(0, 10), by: state.uid, updatedAt: serverTimestamp() }));
 }
 export const clearSlot = (id) => write(deleteDoc(ref('plan', id)));
+
+const inPlanRange = (id) => !!planRange && id.slice(0, 10) >= planRange[0] && id.slice(0, 10) <= planRange[1];
+
+// Place les restes d'un repas (entry = { from: créneau d'origine, dishes }) sur un autre créneau,
+// sans toucher à ce qui y est déjà prévu.
+export async function addLeftoversTo(targetId, entry, defaultServings) {
+  let base = state.plan.get(targetId);
+  if (!base && !inPlanRange(targetId)) {
+    try {
+      const snap = await getDoc(ref('plan', targetId));
+      base = snap.exists() ? snap.data() : null;
+    } catch {
+      base = null;
+    }
+  }
+  base = base || {};
+  const leftovers = [...(base.leftovers || []).filter((l) => l.from !== entry.from), entry];
+  saveSlot(targetId, {
+    dishes: [], away: [], note: '', ...base,
+    servings: base.servings ?? defaultServings,
+    leftovers,
+  });
+}
 
 // ---- Liste de courses générée : cases cochées par semaine ----
 export function setChecked(key, checked) {

@@ -1,10 +1,15 @@
 // Tests du calcul de la liste de courses : `npm test`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildShoppingList, normKey, mondayOf, isoDate, weekDays, fmtQty, scaledLabel } from '../src/logic.js';
-import { SEED_RECIPES, DEFAULT_PANTRY } from '../src/data.js';
+import {
+  buildShoppingList, normKey, mondayOf, isoDate, weekDays, fmtQty, scaledLabel,
+  portionsOf, mealsCount, leftoversSummary, slotsAfter,
+} from '../src/logic.js';
+import { SEED_RECIPES, DEFAULT_PANTRY, UNITS, AISLES, CATEGORIES } from '../src/data.js';
+import { SEED_RECIPES_V2 } from '../src/recipes-more.js';
 
-const recipes = new Map(SEED_RECIPES.map((r, i) => [String(i), r]));
+const ALL_SEEDS = [...SEED_RECIPES, ...SEED_RECIPES_V2];
+const recipes = new Map(ALL_SEEDS.map((r, i) => [String(i), r]));
 const idOf = (name) => [...recipes].find(([, r]) => r.name === name)[0];
 const days = weekDays('2026-12-14');
 const pantry = new Set(DEFAULT_PANTRY.map(normKey));
@@ -51,4 +56,48 @@ test('normalisation des noms et des semaines', () => {
   assert.equal(normKey('Œufs'), 'oeuf');
   assert.equal(isoDate(mondayOf(new Date(2026, 11, 13))), '2026-12-07'); // dimanche → lundi précédent
   assert.equal(isoDate(mondayOf(new Date(2026, 11, 14))), '2026-12-14');
+});
+
+test('restes : 2 personnes, cuisiné pour 4 = 2 repas, ingrédients comptés une seule fois', () => {
+  const hachis = idOf('Hachis parmentier'); // recette pour 4 : 500 g de bœuf haché
+  const plan = [
+    ['2026-12-17_soir', { dishes: [hachis], servings: 2, cook: 4 }],
+    ['2026-12-18_midi', { dishes: [], servings: 2, leftovers: [{ from: '2026-12-17_soir', dishes: [hachis] }] }],
+  ];
+  const { byName } = list(plan);
+  assert.equal(byName['Bœuf haché'].label, '500 g'); // 4 portions, pas 2 + 2
+  assert.equal(byName['Pommes de terre'].label, '1 kg');
+  assert.equal(portionsOf(plan[0][1]), 4);
+  assert.equal(mealsCount(4, 2), 2);
+
+  const summary = leftoversSummary(new Map(plan));
+  assert.deepEqual(summary.get('2026-12-17_soir'), { extra: 2, used: 2, remaining: 0, targets: ['2026-12-18_midi'] });
+  assert.equal(leftoversSummary(new Map([plan[0]])).get('2026-12-17_soir').remaining, 2);
+});
+
+test('restes : sans "cuisiner pour", rien ne change ; cuisiner pour plus tard compte les portions', () => {
+  assert.equal(portionsOf({ servings: 3, cook: null }), 3);
+  assert.equal(portionsOf({ servings: 3, cook: 2 }), 3); // jamais moins que les mangeurs
+  assert.equal(leftoversSummary(new Map([['2026-12-14_soir', { dishes: ['x'], servings: 4 }]])).size, 0);
+  const { byName } = list([['2026-12-16_midi', { dishes: [idOf('Chili con carne')], servings: 0, cook: 4 }]]);
+  assert.equal(byName['Bœuf haché'].label, '500 g');
+});
+
+test('créneaux suivants, y compris en changeant de mois et d\'année', () => {
+  assert.deepEqual(slotsAfter('2026-12-17_soir', 3), ['2026-12-18_midi', '2026-12-18_soir', '2026-12-19_midi']);
+  assert.deepEqual(slotsAfter('2026-12-31_midi', 2), ['2026-12-31_soir', '2027-01-01_midi']);
+});
+
+test('recettes de départ : 118 recettes valides aux noms uniques', () => {
+  assert.equal(ALL_SEEDS.length, 118);
+  const keys = ALL_SEEDS.map((r) => normKey(r.name));
+  assert.equal(new Set(keys).size, keys.length);
+  const aisles = new Set(AISLES.map((a) => a.id));
+  for (const r of ALL_SEEDS) {
+    assert.ok(CATEGORIES.includes(r.category), r.name);
+    assert.ok(r.servings > 0 && r.time > 0 && r.steps.length > 0, r.name);
+    for (const g of r.ingredients) {
+      assert.ok(UNITS.includes(g.unit) && aisles.has(g.aisle) && g.qty > 0, `${r.name} : ${g.name}`);
+    }
+  }
 });

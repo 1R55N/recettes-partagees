@@ -25,8 +25,13 @@ const day = (n) => iso(new Date(monday.getFullYear(), monday.getMonth(), monday.
 const MON = day(0);
 const TUE = day(1);
 const WED = day(2);
+const THU = day(3);
+const FRI = day(4);
 
 (async () => {
+  const { SEED_RECIPES } = await import('../src/data.js');
+  const { SEED_RECIPES_V2 } = await import('../src/recipes-more.js');
+  const SEED_COUNT = SEED_RECIPES.length + SEED_RECIPES_V2.length;
   const browser = await chromium.launch();
   const ctxA = await browser.newContext(phone);
   const ctxB = await browser.newContext(phone);
@@ -59,9 +64,9 @@ const WED = day(2);
   await shot(A, '02-invitation');
   await closeSheet(A);
 
-  await check('32 recettes de départ', async () => {
+  await check(`${SEED_COUNT} recettes de départ`, async () => {
     await A.getByRole('button', { name: /Recettes/ }).last().click();
-    await A.getByText('32 recettes').waitFor({ timeout: 15000 });
+    await A.getByText(`${SEED_COUNT} recettes`).waitFor({ timeout: 15000 });
   });
   await shot(A, '03-recettes');
 
@@ -82,7 +87,7 @@ const WED = day(2);
   });
 
   // 3. Calendrier : Camille planifie un chili lundi soir
-  await A.getByRole('button', { name: /Semaine/ }).click();
+  await A.getByRole('button', { name: 'Semaine', exact: true }).click();
   await A.locator(`#day-${MON} .slot`).nth(1).click();
   await A.getByRole('button', { name: '+ Ajouter une recette' }).click();
   await A.locator('.sheet-wrap.open').last().getByRole('searchbox').fill('chili');
@@ -236,6 +241,57 @@ const WED = day(2);
   await sleep(300);
   await shot(A, '12-reglages');
 
+  // 9 bis. Restes : jeudi soir, hachis parmentier pour 2 cuisiné pour 4 → vendredi midi
+  await A.getByRole('button', { name: 'Semaine', exact: true }).click();
+  await A.locator(`#day-${THU} .slot`).nth(1).click();
+  const sheet = A.locator('.sheet-wrap.open').last();
+  const eaters = sheet.getByRole('group', { name: 'Personnes qui mangent à ce repas' });
+  await eaters.getByRole('button', { name: 'Moins' }).click();
+  await eaters.getByRole('button', { name: 'Moins' }).click();
+  await A.getByRole('button', { name: '+ Ajouter une recette' }).click();
+  await A.locator('.sheet-wrap.open').last().getByRole('searchbox').fill('hachis');
+  await A.locator('.picker-row', { hasText: 'Hachis parmentier' }).click();
+  await sleep(300);
+  await sheet.getByRole('button', { name: /Faire ×2 pour avoir des restes \(4 portions\)/ }).click();
+  await check('Restes : « 4 portions pour 2 personnes = 2 repas »', async () => {
+    const t = (await sheet.locator('.lo-info').textContent()).trim();
+    if (!t.startsWith('4 portions pour 2 personnes = 2 repas (dont 1 de restes)')) throw new Error(`texte « ${t} »`);
+    return t;
+  });
+  await sheet.getByRole('button', { name: 'Au prochain repas (vendredi midi)' }).click();
+  await check('Restes placés : « Restes → vendredi midi · 👥 2 »', async () => {
+    await sheet.locator('.lo-target', { hasText: 'Restes → vendredi midi · 👥 2' }).waitFor({ timeout: 5000 });
+  });
+  await sleep(300);
+  await shot(A, '13-restes-creneau');
+  await sheet.getByRole('button', { name: 'Terminé' }).click();
+  await sleep(400);
+  await check('Calendrier : jeudi soir « 🍳 pour 4 · ♻️ → vendredi midi », vendredi midi = restes', async () => {
+    await A.locator(`#day-${THU} .slot`).nth(1).filter({ hasText: '🍳 pour 4 · ♻️ → vendredi midi' }).waitFor({ timeout: 5000 });
+    await A.locator(`#day-${FRI} .slot`).nth(0).filter({ hasText: 'Hachis parmentier · restes de jeudi soir' }).waitFor({ timeout: 5000 });
+  });
+  await A.locator(`#day-${THU}`).scrollIntoViewIfNeeded();
+  await shot(A, '14-restes-semaine');
+  await check('Léo voit les restes de vendredi midi (temps réel)', async () => {
+    await B.getByRole('button', { name: 'Semaine', exact: true }).click();
+    await B.locator(`#day-${FRI} .slot`).nth(0).filter({ hasText: 'restes de jeudi soir' }).waitFor({ timeout: 15000 });
+  });
+  await check('Liste de courses : bœuf haché = 500 g (chili) + 500 g (hachis pour 4) = 1 kg', async () => {
+    await A.getByRole('button', { name: /Courses/ }).click();
+    await A.getByRole('tab', { name: /En magasin/ }).click();
+    const t = await A.locator('.item', { hasText: 'Bœuf haché' }).locator('.item-qty').textContent();
+    if (t.trim() !== '1 kg') throw new Error(`quantité « ${t.trim()} »`);
+  });
+  await A.getByRole('button', { name: 'Semaine', exact: true }).click();
+  await A.locator(`#day-${FRI} .slot`).nth(0).click();
+  await check('Fiche de vendredi midi : section « ♻️ Restes » avec le hachis de jeudi soir', async () => {
+    await A.locator('.sheet-wrap.open .lo-target', { hasText: 'Hachis parmentier · de jeudi soir' }).waitFor({ timeout: 5000 });
+  });
+  await sleep(300);
+  await shot(A, '15-restes-cible');
+  await A.getByRole('button', { name: 'Terminé' }).click();
+  await sleep(300);
+
   // 10. Mauvais code
   const ctxC = await browser.newContext(phone);
   const C = await ctxC.newPage();
@@ -259,6 +315,27 @@ const WED = day(2);
     }
     if (codes.some((c) => c !== 403)) throw new Error(`codes ${codes}`);
     return `HTTP ${codes.join(', ')}`;
+  });
+
+  // 12. Foyer créé avec l'ancienne version : les nouvelles recettes sont ajoutées une seule fois
+  await check('Mise à niveau d\'un ancien foyer : recette manquante rajoutée, sans doublon', async () => {
+    const base = `http://127.0.0.1:8080/v1/projects/demo-recettes/databases/(default)/documents/households/${hid}`;
+    const owner = { Authorization: 'Bearer owner', 'content-type': 'application/json' };
+    let r = await fetch(`${base}/recipes/seed-tiramisu`, { method: 'DELETE', headers: owner });
+    if (!r.ok) throw new Error(`DELETE ${r.status}`);
+    await A.getByRole('button', { name: /Recettes/ }).last().click();
+    await A.getByText(`${SEED_COUNT} recettes`).waitFor({ timeout: 10000 }); // 118 - 1 + tarte aux abricots
+    r = await fetch(`${base}?updateMask.fieldPaths=seedVersion`, { method: 'PATCH', headers: owner, body: JSON.stringify({ fields: { seedVersion: { integerValue: '1' } } }) });
+    if (!r.ok) throw new Error(`PATCH ${r.status}`);
+    await A.reload();
+    await A.getByRole('button', { name: /Recettes/ }).last().click();
+    await A.getByText(`${SEED_COUNT + 1} recettes`).waitFor({ timeout: 15000 });
+    await A.getByRole('searchbox').fill('tiramisu');
+    await A.locator('.recipe-item', { hasText: 'Tiramisu' }).waitFor({ timeout: 5000 });
+    const hh = await (await fetch(base, { headers: owner })).json();
+    if (hh.fields.seedVersion.integerValue !== '2') throw new Error(`seedVersion ${JSON.stringify(hh.fields.seedVersion)}`);
+    const toasts = await Promise.all([A, B].map((p) => p.locator('#toast').allTextContents()));
+    return `toujours ${SEED_COUNT + 1} recettes, seedVersion 2 ${toasts.flat().join(' ').slice(0, 60)}`;
   });
 
   console.log('\n--- Erreurs console ---');

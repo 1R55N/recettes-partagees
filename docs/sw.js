@@ -1,6 +1,6 @@
 // Service worker : garde l'application en cache pour l'ouvrir même sans réseau.
 // Les données (Firestore) ont leur propre cache hors ligne et ne passent pas par ici.
-const CACHE = 'recettes-v1';
+const CACHE = 'recettes-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

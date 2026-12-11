@@ -121,6 +121,7 @@ export function stepper(value, { min = 0, max = 20, onChange, label }) {
     out,
     h('button', { type: 'button', class: 'step-btn', 'aria-label': 'Plus', onclick: () => set(v + 1) }, '+'));
   el.setValue = (n) => { v = n; out.textContent = String(n); };
+  el.setMin = (n) => { min = n; };
   return el;
 }
 

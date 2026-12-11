@@ -1,7 +1,7 @@
 // Point d'entrée : démarrage, accueil (créer / rejoindre un foyer), navigation, réglages.
 import { h, clear, openSheet, confirmDialog, toast, stepper, chip } from './ui.js';
 import {
-  state, EMU, onChange, onError, initFirebase, storedHousehold, extractCode, createHousehold, joinHousehold, openHousehold,
+  state, EMU, onChange, onError, onNotice, initFirebase, storedHousehold, extractCode, createHousehold, joinHousehold, openHousehold,
   leaveHousehold, inviteLink, setWeek, updateHousehold, updateMyName, addPantry, removePantry,
 } from './store.js';
 import { isoDate, mondayOf } from './logic.js';
@@ -28,6 +28,7 @@ onError((err) => {
   if (err?.code === 'resource-exhausted') toast('Quota Firebase dépassé pour aujourd\'hui', { error: true });
   else if (err?.code !== 'unavailable') toast('Erreur de synchronisation', { error: true });
 });
+onNotice((msg) => toast(msg));
 
 // ---------- Démarrage ----------
 async function boot() {

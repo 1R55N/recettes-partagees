@@ -3,7 +3,8 @@
 Application web pour téléphone qui permet de planifier les repas de la semaine et de partager la liste de courses avec toute la maison, en temps réel.
 
 - **Semaine** : midi et soir du lundi au dimanche. Pour chaque repas, on coche qui mange à la cantine ou au boulot, et le nombre de personnes baisse tout seul.
-- **Recettes** : une trentaine de recettes simples au départ. On peut en ajouter ou les modifier, avec photo, favoris, recherche, filtres (végé, ≤ 30 min, catégorie).
+- **Restes** : on peut cuisiner pour plus de monde que ceux qui mangent. Par exemple à 2, en cuisinant pour 4, ça fait 2 repas. Un bouton place les restes au prochain repas, ou sur le repas de son choix dans les 7 jours. La liste de courses compte les 4 portions une seule fois, et rien pour le repas de restes.
+- **Recettes** : 118 recettes simples au départ (plats, soupes, entrées, desserts). On peut en ajouter ou les modifier, avec photo, favoris, recherche, filtres (végé, ≤ 30 min, catégorie). Les foyers créés avec une version précédente reçoivent automatiquement les nouvelles recettes, une seule fois et sans doublon.
 - **Courses** :
   - **Recettes** : les ingrédients de la semaine, additionnés et triés par rayon.
   - **Divers** : dentifrice, liquide vaisselle… avec des boutons rapides pour les articles fréquents.
@@ -89,18 +90,19 @@ npm run serve        # terminal 2 : http://127.0.0.1:5173/?emu
 npm run test:e2e     # terminal 3 : test automatique avec deux téléphones simulés
 ```
 
-Le test de bout en bout simule deux personnes. Il vérifie la création du foyer et l'arrivée par lien, la synchronisation du calendrier, des divers et des cases cochées, la cantine et les portions, et le cumul des quantités. Il couvre aussi le mode hors ligne puis la resynchronisation, les photos, le placard, et le refus d'un inconnu par les règles. Il enregistre des captures dans `captures/`.
+Le test de bout en bout simule deux personnes. Il vérifie la création du foyer et l'arrivée par lien, la synchronisation du calendrier, des divers et des cases cochées, la cantine et les portions, et le cumul des quantités. Il teste les restes (2 personnes, cuisiné pour 4, restes le lendemain midi) et l'ajout des nouvelles recettes à un ancien foyer. Il couvre aussi le mode hors ligne puis la resynchronisation, les photos, le placard, et le refus d'un inconnu par les règles. Il enregistre des captures dans `captures/`.
 
 **Après une modification :** lancez `npm run build`, puis augmentez la version `CACHE` dans `docs/sw.js` (`recettes-v2`…), pour que les téléphones récupèrent la nouvelle version.
 
 | Fichier | Rôle |
 |---|---|
 | `src/app.js` | Démarrage, accueil (créer / rejoindre), navigation, réglages |
-| `src/view-week.js` | Calendrier, cantine, portions |
+| `src/view-week.js` | Calendrier, cantine, portions, restes |
 | `src/view-recipes.js` | Recettes : liste, fiche, formulaire, photo |
 | `src/view-shopping.js` | Courses : recettes, divers, en magasin |
-| `src/logic.js` | Calcul de la liste (cumul, unités, arrondis), dates |
+| `src/logic.js` | Calcul de la liste (cumul, unités, arrondis), restes, dates |
 | `src/store.js` | Firebase : connexion anonyme, temps réel, hors ligne |
-| `src/data.js` | Rayons, unités, recettes de départ |
+| `src/data.js` | Rayons, unités, recettes de départ (1ʳᵉ série) |
+| `src/recipes-more.js` | Recettes de départ (2ᵉ série), ajoutées aux foyers existants |
 | `firestore.rules` | Règles de sécurité de la base |
 | `docs/` | Site publié (HTML, CSS, `app.js` compilé, service worker, icônes) |

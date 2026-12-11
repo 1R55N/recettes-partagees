@@ -167,8 +167,10 @@ function openPlanPicker(rid) {
                 type: 'button', class: `slot-btn ${has ? 'on' : busy ? 'busy' : ''}`, 'aria-pressed': has ? 'true' : 'false',
                 onclick: () => {
                   if (has) return;
-                  const base = slot || { dishes: [], servings: state.household?.defaultServings || 4, away: [], note: '' };
-                  saveSlot(sid, { dishes: [...(base.dishes || []), rid], servings: base.servings ?? 4, away: base.away || [], note: base.note || '' });
+                  // On garde tout ce qui est déjà prévu sur le créneau (absents, restes, note…).
+                  const base = { dishes: [], away: [], note: '', ...slot };
+                  const servings = base.servings || Math.max(1, (state.household?.defaultServings || 4) - base.away.length);
+                  saveSlot(sid, { ...base, dishes: [...base.dishes, rid], servings });
                   toast(`Ajouté : ${dayFmt.format(parseIso(d))}, ${s.label.toLowerCase()}`);
                 },
               }, has ? `✓ ${s.label}` : s.label);

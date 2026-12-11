@@ -33,6 +33,49 @@ export const SLOTS = [
 
 export const slotId = (dateIso, slot) => `${dateIso}_${slot}`;
 
+// Créneaux qui suivent un créneau donné, dans l'ordre (midi → soir → lendemain midi…).
+export function slotsAfter(id, count) {
+  const out = [];
+  let date = id.slice(0, 10);
+  let idx = SLOTS.findIndex((s) => s.id === id.slice(11));
+  while (out.length < count) {
+    idx += 1;
+    if (idx >= SLOTS.length) { idx = 0; date = isoDate(addDays(parseIso(date), 1)); }
+    out.push(slotId(date, SLOTS[idx].id));
+  }
+  return out;
+}
+
+// ---- Restes ----
+// Un créneau peut être cuisiné pour plus de personnes qu'il n'en mange (slot.cook) ;
+// les portions en trop sont placées sur d'autres créneaux (slot.leftovers = [{ from, dishes }]).
+
+// Portions à cuisiner : au moins le nombre de personnes qui mangent.
+export const portionsOf = (slot) => Math.max(Number(slot?.servings) || 0, Number(slot?.cook) || 0);
+
+// Nombre de repas couverts : 4 portions pour 2 personnes = 2 repas.
+export const mealsCount = (portions, servings) => (servings > 0 ? Math.floor(portions / servings) : 0);
+
+// Pour chaque créneau cuisiné en plus : portions en trop, portions déjà placées, reste à placer.
+export function leftoversSummary(plan) {
+  const out = new Map();
+  for (const [id, slot] of plan) {
+    const extra = portionsOf(slot) - (Number(slot.servings) || 0);
+    if (extra > 0 && (slot.dishes || []).length) out.set(id, { extra, used: 0, remaining: extra, targets: [] });
+  }
+  const ids = [...plan.keys()].sort();
+  for (const id of ids) {
+    for (const l of plan.get(id).leftovers || []) {
+      const s = out.get(l.from);
+      if (!s) continue;
+      s.used += Number(plan.get(id).servings) || 0;
+      s.targets.push(id);
+    }
+  }
+  for (const s of out.values()) s.remaining = Math.max(0, s.extra - s.used);
+  return out;
+}
+
 // Clé de comparaison d'un nom d'ingrédient : minuscules, sans accents, sans pluriel simple.
 export function normKey(name) {
   return String(name || '')
@@ -92,7 +135,8 @@ export const capitalize = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s
 
 /**
  * Construit la liste de courses de la semaine.
- * plan    : Map slotId -> { dishes: [recipeId], servings }
+ * plan    : Map slotId -> { dishes: [recipeId], servings, cook?, leftovers? }
+ *           (les restes ne coûtent rien : ils sont comptés dans les portions du repas d'origine)
  * recipes : Map recipeId -> recette
  * pantry  : Set de normKey toujours à la maison
  * Retourne { items: [...], excluded: [noms] } ; chaque item :
@@ -104,12 +148,12 @@ export function buildShoppingList(plan, recipes, pantry, days) {
   const excluded = new Map();
   for (const [id, slot] of plan) {
     if (!daySet.has(id.slice(0, 10))) continue;
-    const servings = Number(slot.servings) || 0;
-    if (servings <= 0) continue;
+    const portions = portionsOf(slot);
+    if (portions <= 0) continue;
     for (const rid of slot.dishes || []) {
       const r = recipes.get(rid);
       if (!r) continue;
-      const factor = servings / (Number(r.servings) || 4);
+      const factor = portions / (Number(r.servings) || 4);
       for (const ing of r.ingredients || []) {
         const nk = normKey(ing.name);
         if (!nk) continue;
