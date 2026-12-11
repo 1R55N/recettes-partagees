@@ -1,0 +1,24 @@
+{
+  "name": "recettes-partagees",
+  "version": "1.0.0",
+  "description": "Planning des repas et liste de courses partagés en temps réel",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/logic.test.mjs",
+    "build": "esbuild src/app.js --bundle --format=esm --minify --target=es2020 --outfile=docs/app.js",
+    "test:e2e": "node tests/e2e.cjs",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-recettes",
+    "serve": "python3 -m http.server 5173 --bind 127.0.0.1 -d docs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "firebase": "^11.10.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "firebase-tools": "^15.39.0"
+  },
+  "type": "module"
+}
