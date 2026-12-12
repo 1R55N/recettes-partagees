@@ -1,9 +1,9 @@
 // Onglet Semaine : calendrier midi / soir, cantine, nombre de personnes, restes.
 import { h, clear, openSheet, stepper, chip } from './ui.js';
-import { state, onChange, saveSlot, clearSlot, setWeek, memberName, addLeftoversTo } from './store.js';
+import { state, onChange, saveSlot, clearSlot, setWeek, addLeftoversTo } from './store.js';
 import {
   weekDays, SLOTS, slotId, parseIso, isoDate, mondayOf, addDays,
-  slotsAfter, portionsOf, mealsCount, leftoversSummary,
+  slotsAfter, portionsOf, mealsCount, leftoversSummary, memberGroups, groupIsAway,
 } from './logic.js';
 import { openRecipePicker, recipeThumb, openRecipeDetail } from './view-recipes.js';
 
@@ -48,9 +48,9 @@ export function weekNav() {
 
 function slotInfo(id) {
   const data = state.plan.get(id);
-  const memberIds = [...state.members.keys()];
-  const away = (data?.away || []).filter((m) => state.members.has(m));
-  const allAway = !!data && memberIds.length > 0 && away.length >= memberIds.length;
+  const groups = memberGroups(state.members);
+  const away = groups.filter((g) => groupIsAway(g, data?.away)).map((g) => g.name);
+  const allAway = !!data && groups.length > 0 && away.length >= groups.length;
   const dishes = (data?.dishes || []).map((rid) => [rid, state.recipes.get(rid)]).filter(([, r]) => r);
   const leftovers = data?.leftovers || [];
   return { data, away, allAway, dishes, leftovers };
@@ -70,7 +70,7 @@ function slotRow(date, slot, summary) {
     if (dishes.length && portionsOf(data) > (Number(data.servings) || 0)) meta.push(`🍳 pour ${portionsOf(data)}`);
     const s = summary.get(id);
     if (s) meta.push(s.remaining > 0 ? `♻️ ${plural(s.remaining, 'portion')} à placer` : `♻️ → ${s.targets.map(slotName).join(', ')}`);
-    if (away.length) meta.push(`${awayIcon} ${away.map(memberName).join(', ')}`);
+    if (away.length) meta.push(`${awayIcon} ${away.join(', ')}`);
     if (data?.note) meta.push(data.note);
     content = h('span', { class: 'slot-content' },
       dishes.map(([, r]) => h('span', { class: 'dish' }, recipeThumb(r, 'thumb-xs'), h('span', { text: r.name }))),
@@ -81,7 +81,7 @@ function slotRow(date, slot, summary) {
   } else if (away.length) {
     content = h('span', { class: 'slot-content' },
       h('span', { class: 'muted', text: '+ Choisir un plat' }),
-      h('span', { class: 'slot-meta muted small', text: `${awayIcon} ${away.map(memberName).join(', ')}` }));
+      h('span', { class: 'slot-meta muted small', text: `${awayIcon} ${away.join(', ')}` }));
   } else {
     content = h('span', { class: 'slot-empty', text: '+ Ajouter' });
   }
@@ -270,12 +270,14 @@ function openSlotSheet(date, slot) {
       };
 
       const draw = () => {
-        const members = [...state.members.entries()];
-        clear(awayBox, members.length
-          ? members.map(([mid, m]) => chip(`${local.away.includes(mid) ? '✓ ' : ''}${m.name}${mid === state.uid ? ' (moi)' : ''}`, {
-            active: local.away.includes(mid),
+        // Une puce par personne (même prénom = même personne, quel que soit le nombre d'appareils).
+        const groups = memberGroups(state.members);
+        clear(awayBox, groups.length
+          ? groups.map((g) => chip(`${groupIsAway(g, local.away) ? '✓ ' : ''}${g.name}${g.ids.includes(state.uid) ? ' (moi)' : ''}`, {
+            active: groupIsAway(g, local.away),
             onclick: () => {
-              if (local.away.includes(mid)) { local.away = local.away.filter((x) => x !== mid); local.servings += 1; } else { local.away.push(mid); local.servings = Math.max(0, local.servings - 1); }
+              const others = local.away.filter((x) => !g.ids.includes(x));
+              if (groupIsAway(g, local.away)) { local.away = others; local.servings += 1; } else { local.away = [...others, ...g.ids]; local.servings = Math.max(0, local.servings - 1); }
               serv.setValue(local.servings);
               syncCook();
               save();
@@ -283,7 +285,7 @@ function openSlotSheet(date, slot) {
             },
           }))
           : h('span', { class: 'muted small', text: 'Les membres du foyer apparaîtront ici.' }));
-        const allAway = members.length > 0 && members.every(([mid]) => local.away.includes(mid));
+        const allAway = groups.length > 0 && groups.every((g) => groupIsAway(g, local.away));
         allAwayMsg.textContent = allAway ? `${ALL_AWAY_LABEL[slot.id]} : rien à cuisiner pour ce repas.` : '';
         allAwayMsg.hidden = !allAway;
         clear(dishesBox, local.dishes.length

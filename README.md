@@ -10,6 +10,8 @@ Application web pour téléphone qui permet de planifier les repas de la semaine
   - **Divers** : dentifrice, liquide vaisselle… avec des boutons rapides pour les articles fréquents.
   - **En magasin** : tout réuni par rayon, à cocher.
 - **Placard** : ce qu'on a toujours à la maison (sel, huile…) ne part jamais dans la liste.
+- **Membres** : une même personne qui ouvre l'app sur plusieurs téléphones ou navigateurs (par exemple Safari et l'icône de l'écran d'accueil sur iPhone) n'apparaît qu'une fois si elle donne le même prénom. Renommer depuis un appareil renomme les autres.
+- **Mises à jour** : l'app télécharge toujours la dernière version publiée quand il y a du réseau, et se recharge seule quand une nouvelle version arrive. Réglages → À propos affiche la version, un bouton « Mettre à jour l'application », et un bouton pour rajouter les recettes de départ manquantes.
 - **Temps réel et hors ligne** : ce que coche une personne apparaît chez les autres immédiatement. Sans réseau au magasin, l'app continue de marcher et envoie les changements au retour de la connexion.
 
 ---
@@ -92,7 +94,7 @@ npm run test:e2e     # terminal 3 : test automatique avec deux téléphones simu
 
 Le test de bout en bout simule deux personnes. Il vérifie la création du foyer et l'arrivée par lien, la synchronisation du calendrier, des divers et des cases cochées, la cantine et les portions, et le cumul des quantités. Il teste les restes (2 personnes, cuisiné pour 4, restes le lendemain midi) et l'ajout des nouvelles recettes à un ancien foyer. Il couvre aussi le mode hors ligne puis la resynchronisation, les photos, le placard, et le refus d'un inconnu par les règles. Il enregistre des captures dans `captures/`.
 
-**Après une modification :** lancez `npm run build`, puis augmentez la version `CACHE` dans `docs/sw.js` (`recettes-v2`…), pour que les téléphones récupèrent la nouvelle version.
+**Après une modification :** lancez `npm run build`, puis augmentez `CACHE` dans `docs/sw.js` (`recettes-v4`…) et `APP_VERSION` dans `src/app.js` (puis rebuild). Le service worker sert le réseau d'abord : les téléphones reçoivent la nouvelle version dès leur prochaine ouverture avec du réseau.
 
 | Fichier | Rôle |
 |---|---|

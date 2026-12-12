@@ -292,6 +292,43 @@ const FRI = day(4);
   await A.getByRole('button', { name: 'Terminé' }).click();
   await sleep(300);
 
+  // 9 ter. Camille ouvre l'app dans un 2e navigateur : même prénom = même personne
+  const ctxD = await browser.newContext(phone);
+  const D = await ctxD.newPage();
+  await D.goto(link.replace('http://127.0.0.1:5173/', BASE.replace('?emu', '') + '?emu'));
+  await D.getByRole('textbox', { name: 'Votre prénom' }).fill('Camille');
+  await D.getByRole('button', { name: 'Rejoindre' }).click();
+  await D.locator('.household-name', { hasText: 'Famille Test' }).waitFor({ timeout: 15000 });
+  await check('Même prénom sur 2 navigateurs : une seule « Camille (moi) · 2 appareils »', async () => {
+    await A.getByRole('button', { name: /Réglages/ }).click();
+    await A.locator('.card .chip', { hasText: 'Camille (moi) · 2 appareils' }).waitFor({ timeout: 15000 });
+    const chips = await A.locator('.card .chip.static').allTextContents();
+    if (chips.length !== 2) throw new Error(`membres affichés : ${chips.join(' | ')}`);
+    await D.getByRole('button', { name: /Réglages/ }).click();
+    await D.locator('.card .chip', { hasText: 'Camille (moi) · 2 appareils' }).waitFor({ timeout: 15000 });
+    return chips.join(' | ');
+  });
+  await sleep(300);
+  await shot(A, '16-membres-fusionnes');
+  await check('Calendrier : 2 personnes (pas 3) et « tout le monde à la cantine » toujours vrai', async () => {
+    await A.getByRole('button', { name: 'Semaine', exact: true }).click();
+    await A.locator(`#day-${WED} .slot`).nth(0).filter({ hasText: 'Tout le monde à la cantine' }).waitFor({ timeout: 5000 });
+    await A.locator(`#day-${FRI} .slot`).nth(1).click();
+    await A.locator('.sheet-wrap.open .chips .chip').first().waitFor({ timeout: 5000 });
+    const chips = await A.locator('.sheet-wrap.open .chips .chip').allTextContents();
+    await A.getByRole('button', { name: 'Terminé' }).click();
+    if (chips.length !== 2) throw new Error(`puces : ${chips.join(' | ')}`);
+    return chips.join(' | ');
+  });
+  await check('Renommer depuis un appareil renomme les deux (toujours regroupés)', async () => {
+    await D.getByRole('textbox', { name: 'Mon prénom' }).fill('Cam');
+    await D.getByRole('textbox', { name: 'Mon prénom' }).press('Enter');
+    await D.getByRole('textbox', { name: 'Nom du foyer' }).click(); // change → enregistrement
+    await A.getByRole('button', { name: /Réglages/ }).click();
+    await A.locator('.card .chip', { hasText: 'Cam (moi) · 2 appareils' }).waitFor({ timeout: 15000 });
+  });
+  await ctxD.close();
+
   // 10. Mauvais code
   const ctxC = await browser.newContext(phone);
   const C = await ctxC.newPage();
@@ -337,6 +374,20 @@ const FRI = day(4);
     const toasts = await Promise.all([A, B].map((p) => p.locator('#toast').allTextContents()));
     return `toujours ${SEED_COUNT + 1} recettes, seedVersion 2 ${toasts.flat().join(' ').slice(0, 60)}`;
   });
+
+  await check('Bouton « Ajouter la recette de départ manquante » dans Réglages', async () => {
+    const base = `http://127.0.0.1:8080/v1/projects/demo-recettes/databases/(default)/documents/households/${hid}`;
+    const r = await fetch(`${base}/recipes/seed-gaufre`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+    if (!r.ok) throw new Error(`DELETE ${r.status}`);
+    await A.getByRole('button', { name: /Réglages/ }).click();
+    await A.getByText(`📖 ${SEED_COUNT} recettes dans le carnet.`).waitFor({ timeout: 10000 });
+    await A.getByRole('button', { name: 'Ajouter la recette de départ manquante' }).click();
+    await A.getByText(`📖 ${SEED_COUNT + 1} recettes dans le carnet.`).waitFor({ timeout: 10000 });
+    if (await A.getByRole('button', { name: /recettes? de départ manquantes?/ }).count()) throw new Error('bouton toujours là');
+  });
+  await A.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await sleep(300);
+  await shot(A, '17-a-propos');
 
   console.log('\n--- Erreurs console ---');
   console.log(errors.length ? errors.join('\n') : '(aucune)');

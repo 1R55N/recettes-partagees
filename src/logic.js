@@ -178,6 +178,24 @@ export function buildShoppingList(plan, recipes, pantry, days) {
   return { items, excluded: [...excluded.values()].sort((a, b) => a.localeCompare(b, 'fr')) };
 }
 
+// Membres regroupés par prénom : une même personne connectée depuis plusieurs téléphones
+// ou navigateurs (chacun a son propre identifiant) n'apparaît qu'une fois.
+// members : Map identifiant -> { name } ; retourne [{ key, name, ids: [identifiants] }] trié par prénom.
+export function memberGroups(members) {
+  const groups = new Map();
+  for (const [id, m] of members) {
+    const name = String(m?.name || '').trim();
+    const key = normKey(name) || `#${id}`;
+    let g = groups.get(key);
+    if (!g) { g = { key, name: name || 'Quelqu\'un', ids: [] }; groups.set(key, g); }
+    g.ids.push(id);
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+
+// Une personne est absente si l'un de ses identifiants est dans la liste des absents.
+export const groupIsAway = (group, away) => group.ids.some((id) => (away || []).includes(id));
+
 // Identifiant aléatoire non devinable (lien d'invitation).
 export function randomId(len = 20) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';

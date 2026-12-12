@@ -7,7 +7,7 @@ import {
 } from 'firebase/firestore';
 import { SEED_RECIPES, DEFAULT_PANTRY } from './data.js';
 import { SEED_RECIPES_V2, SEED_VERSION } from './recipes-more.js';
-import { normKey, randomId, weekDays, parseIso, addDays, isoDate } from './logic.js';
+import { normKey, randomId, weekDays, parseIso, addDays, isoDate, memberGroups } from './logic.js';
 
 export const EMU = new URLSearchParams(location.search).has('emu');
 const LS_KEY = 'recettes.hid';
@@ -194,7 +194,7 @@ async function maybeUpgradeSeeds() {
   const forHid = hid;
   const householdRef = ref();
   const existing = new Set([...state.recipes.values()].map((r) => normKey(r.name)));
-  const toAdd = SEED_RECIPES_V2.filter((r) => !existing.has(normKey(r.name)));
+  const toAdd = SEED_RECIPES_V2.filter((r) => !existing.has(normKey(r.name)) && !state.recipes.has(seedId(r.name)));
   try {
     const added = await runTransaction(db, async (tx) => {
       const snap = await tx.get(householdRef);
@@ -245,8 +245,14 @@ export function setWeek(mondayIso) {
 
 // ---- Foyer et membres ----
 export const updateHousehold = (data) => write(updateDoc(ref(), data));
-export const updateMyName = (name) => write(setDoc(ref('members', state.uid), { name }, { merge: true }));
 export const memberName = (id) => state.members.get(id)?.name || 'Quelqu\'un';
+export const myGroup = () => memberGroups(state.members).find((g) => g.ids.includes(state.uid));
+// Renommer : on renomme aussi mes autres appareils, pour qu'ils restent regroupés avec moi.
+export function updateMyName(name) {
+  const batch = writeBatch(db);
+  for (const id of new Set([state.uid, ...(myGroup()?.ids || [])])) batch.set(ref('members', id), { name }, { merge: true });
+  write(batch.commit());
+}
 
 // ---- Calendrier ----
 export function saveSlot(id, data) {
@@ -302,6 +308,21 @@ export const removePantry = (id) => write(deleteDoc(ref('pantry', id)));
 export const pantryKeys = () => new Set([...state.pantry.values()].map((p) => normKey(p.name)));
 
 // ---- Recettes ----
+// Recettes de départ absentes du carnet (jamais reçues, ou supprimées).
+export function missingSeeds() {
+  if (!recipesSynced) return []; // on attend la liste à jour du serveur
+  const names = new Set([...state.recipes.values()].map((r) => normKey(r.name)));
+  return [...SEED_RECIPES, ...SEED_RECIPES_V2].filter((r) => !names.has(normKey(r.name)) && !state.recipes.has(seedId(r.name)));
+}
+export function addMissingSeeds() {
+  const list = missingSeeds();
+  const batch = writeBatch(db);
+  for (const r of list) batch.set(ref('recipes', seedId(r.name)), seedDoc(r));
+  if ((state.household?.seedVersion || 1) < SEED_VERSION) batch.update(ref(), { seedVersion: SEED_VERSION });
+  write(batch.commit());
+  return list.length;
+}
+
 const photoCache = new Map();
 export function getPhoto(id) {
   if (!photoCache.has(id)) {

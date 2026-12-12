@@ -2,13 +2,15 @@
 import { h, clear, openSheet, confirmDialog, toast, stepper, chip } from './ui.js';
 import {
   state, EMU, onChange, onError, onNotice, initFirebase, storedHousehold, extractCode, createHousehold, joinHousehold, openHousehold,
-  leaveHousehold, inviteLink, setWeek, updateHousehold, updateMyName, addPantry, removePantry,
+  leaveHousehold, inviteLink, setWeek, updateHousehold, updateMyName, addPantry, removePantry, missingSeeds, addMissingSeeds,
 } from './store.js';
-import { isoDate, mondayOf } from './logic.js';
+import { isoDate, mondayOf, memberGroups } from './logic.js';
 import { weekView } from './view-week.js';
 import { recipesView } from './view-recipes.js';
 import { shoppingView, remainingCount } from './view-shopping.js';
 
+// À augmenter avec CACHE dans docs/sw.js à chaque nouvelle version publiée.
+const APP_VERSION = '3 · 12 déc. 2026';
 const app = document.getElementById('app');
 const TABS = [
   { id: 'semaine', label: 'Semaine', icon: '🗓️', view: weekView },
@@ -261,7 +263,8 @@ const settingsView = {
     const pantry = h('div', { class: 'chips wrap' });
     const pantryInput = h('input', { class: 'input grow', placeholder: 'Ex. riz, farine, sucre…', 'aria-label': 'Ajouter au placard' });
     const install = h('div', { class: 'col gap-s' });
-    this.els = { houseName, myName, serv, members, pantry, install };
+    const seeds = h('div', { class: 'col gap-s' });
+    this.els = { houseName, myName, serv, members, pantry, install, seeds };
     clear(root,
       h('section', { class: 'card' },
         h('h2', { text: '🏠 Foyer' }),
@@ -271,6 +274,7 @@ const settingsView = {
       h('section', { class: 'card' },
         h('h2', { text: '👪 Membres' }),
         members,
+        h('p', { class: 'muted small', text: 'Une même personne sur plusieurs téléphones ou navigateurs n\'apparaît qu\'une fois si elle utilise le même prénom.' }),
         h('button', { type: 'button', class: 'btn primary', onclick: () => openInviteSheet() }, '➕ Inviter quelqu\'un')),
       h('section', { class: 'card' },
         h('h2', { text: '🧂 Placard « toujours à la maison »' }),
@@ -284,6 +288,9 @@ const settingsView = {
       h('section', { class: 'card' },
         h('h2', { text: 'ℹ️ À propos' }),
         h('p', { class: 'muted small', text: 'Les données sont partagées en temps réel entre les membres du foyer. Sans réseau, l\'app continue de fonctionner et envoie les modifications au retour de la connexion.' }),
+        h('p', { class: 'small', text: `Version ${APP_VERSION}` }),
+        seeds,
+        h('button', { type: 'button', class: 'btn ghost', onclick: forceUpdate }, '🔄 Mettre à jour l\'application'),
         EMU ? h('p', { class: 'muted small', text: 'Mode test (émulateur).' }) : null,
         h('button', {
           type: 'button', class: 'btn danger-ghost', onclick: async () => {
@@ -296,15 +303,25 @@ const settingsView = {
     this.update();
   },
   update() {
-    const { houseName, myName, serv, members, pantry, install } = this.els;
+    const { houseName, myName, serv, members, pantry, install, seeds } = this.els;
     const hh = state.household || {};
     if (document.activeElement !== houseName) houseName.value = hh.name || '';
     const me = state.members.get(state.uid);
     if (document.activeElement !== myName) myName.value = me?.name || '';
     serv.setValue(hh.defaultServings || 4);
-    clear(members, [...state.members.entries()]
-      .sort((a, b) => a[1].name.localeCompare(b[1].name, 'fr'))
-      .map(([id, m]) => h('span', { class: `chip static ${id === state.uid ? 'active' : ''}`, text: `${m.name}${id === state.uid ? ' (moi)' : ''}` })));
+    clear(members, memberGroups(state.members).map((g) => {
+      const mine = g.ids.includes(state.uid);
+      return h('span', { class: `chip static ${mine ? 'active' : ''}`, text: `${g.name}${mine ? ' (moi)' : ''}${g.ids.length > 1 ? ` · ${g.ids.length} appareils` : ''}` });
+    }));
+    const missing = missingSeeds().length;
+    clear(seeds,
+      h('p', { class: 'muted small', text: `📖 ${state.recipes.size} recettes dans le carnet.` }),
+      missing ? h('button', {
+        type: 'button', class: 'btn ghost', onclick: () => {
+          const n = addMissingSeeds();
+          toast(n > 1 ? `📖 ${n} recettes ajoutées au carnet` : '📖 Recette ajoutée au carnet');
+        },
+      }, missing > 1 ? `Ajouter les ${missing} recettes de départ manquantes` : 'Ajouter la recette de départ manquante') : null);
     clear(pantry, [...state.pantry.entries()]
       .sort((a, b) => a[1].name.localeCompare(b[1].name, 'fr'))
       .map(([id, p]) => chip(`${p.name} ✕`, { onclick: () => removePantry(id), className: 'removable' })));
@@ -328,8 +345,33 @@ const settingsView = {
   },
 };
 
+// Vide le cache de l'application et recharge : la page revient avec la dernière version publiée.
+async function forceUpdate() {
+  toast('Mise à jour…');
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+  } catch { /* pas de service worker */ }
+  try {
+    await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+  } catch { /* pas de cache */ }
+  location.reload();
+}
+
 if ('serviceWorker' in navigator && !EMU && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // Vérifie s'il y a une nouvelle version à chaque retour sur l'app.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // Nouvelle version installée : on recharge pour l'afficher (sauf si une fenêtre est ouverte).
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    if (document.querySelector('.sheet-wrap.open')) { toast('Nouvelle version installée : elle s\'affichera à la prochaine ouverture'); return; }
+    reloading = true;
+    location.reload();
+  });
 }
 
 boot();

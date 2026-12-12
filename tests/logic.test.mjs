@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildShoppingList, normKey, mondayOf, isoDate, weekDays, fmtQty, scaledLabel,
-  portionsOf, mealsCount, leftoversSummary, slotsAfter,
+  portionsOf, mealsCount, leftoversSummary, slotsAfter, memberGroups, groupIsAway,
 } from '../src/logic.js';
 import { SEED_RECIPES, DEFAULT_PANTRY, UNITS, AISLES, CATEGORIES } from '../src/data.js';
 import { SEED_RECIPES_V2 } from '../src/recipes-more.js';
@@ -100,4 +100,16 @@ test('recettes de départ : 118 recettes valides aux noms uniques', () => {
       assert.ok(UNITS.includes(g.unit) && aisles.has(g.aisle) && g.qty > 0, `${r.name} : ${g.name}`);
     }
   }
+});
+
+test('membres : le même prénom sur deux appareils = une seule personne', () => {
+  const members = new Map([
+    ['uid-safari', { name: 'Adrien' }], ['uid-appli', { name: ' adrien ' }], ['uid-leo', { name: 'Léo' }], ['uid-x', { name: '' }],
+  ]);
+  const groups = memberGroups(members);
+  assert.deepEqual(groups.map((g) => [g.name, g.ids]), [['Adrien', ['uid-safari', 'uid-appli']], ['Léo', ['uid-leo']], ["Quelqu'un", ['uid-x']]]);
+  const adrien = groups[0];
+  assert.equal(groupIsAway(adrien, ['uid-appli']), true); // absent depuis un seul de ses appareils
+  assert.equal(groupIsAway(adrien, ['uid-leo']), false);
+  assert.equal(groupIsAway(adrien, undefined), false);
 });
